@@ -57,6 +57,17 @@ def money(df: pd.DataFrame, *cols: str) -> pd.DataFrame:
     return df
 
 
+def photo(player: dict) -> str | None:
+    # Same priority as the web app: an uploaded photo (served by the API under
+    # a host-relative /uploads path) wins over the external avatarUrl.
+    if player.get("photoUrl"):
+        return API_URL + player["photoUrl"]
+    return player.get("avatarUrl")
+
+
+PHOTO_COL = {"Photo": st.column_config.ImageColumn("Photo", width="small")}
+
+
 def auctions_tab():
     auctions = api_get("/auctions")
     if not auctions:
@@ -89,17 +100,21 @@ def auction_view(auction_id: str):
             if bid
             else "no bids yet"
         )
-        st.info(
+        img, text = st.columns([1, 8], vertical_alignment="center")
+        if photo(p):
+            img.image(photo(p), width=96)
+        text.info(
             f"On the block: **{p['name']}** ({p['role']}) - "
             f"base {float(p['basePrice']):,.0f}, {top}"
         )
 
-    lot_cols = ["#", "Player", "Role", "Overseas", "Base price", "Status", "Sold to", "Sold price"]
+    lot_cols = ["#", "Photo", "Player", "Role", "Overseas", "Base price", "Status", "Sold to", "Sold price"]
     lots = money(
         pd.DataFrame(
             [
                 [
                     l["lotNumber"],
+                    photo(l["player"]),
                     l["player"]["name"],
                     l["player"]["role"],
                     l["player"]["isOverseas"],
@@ -141,11 +156,14 @@ def auction_view(auction_id: str):
             squad = sold[sold["Sold to"] == team]
             with st.expander(f"{team} - {len(squad)} players, {squad['Sold price'].sum():,.0f} spent"):
                 st.dataframe(
-                    squad[["Player", "Role", "Overseas", "Sold price"]], hide_index=True, width="stretch"
+                    squad[["Photo", "Player", "Role", "Overseas", "Sold price"]],
+                    hide_index=True,
+                    width="stretch",
+                    column_config=PHOTO_COL,
                 )
 
     st.subheader("Lots")
-    st.dataframe(lots, hide_index=True, width="stretch")
+    st.dataframe(lots, hide_index=True, width="stretch", column_config=PHOTO_COL)
     st.download_button(
         "Download lots CSV",
         lots.to_csv(index=False),
@@ -169,9 +187,13 @@ def main():
     with tab_auctions:
         auctions_tab()
     with tab_players:
-        players = pd.DataFrame(api_get("/players"))
-        cols = ["name", "role", "country", "basePrice", "isOverseas"]
-        st.dataframe(money(players, "basePrice")[cols], hide_index=True, width="stretch")
+        players = api_get("/players")
+        df = pd.DataFrame(players)
+        df.insert(0, "Photo", [photo(p) for p in players])
+        cols = ["Photo", "name", "role", "country", "basePrice", "isOverseas"]
+        st.dataframe(
+            money(df, "basePrice")[cols], hide_index=True, width="stretch", column_config=PHOTO_COL
+        )
     with tab_teams:
         teams = pd.DataFrame(api_get("/teams"))
         cols = ["name", "shortName", "ownerName", "coOwnerName"]

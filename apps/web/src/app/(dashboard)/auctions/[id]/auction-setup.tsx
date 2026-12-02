@@ -124,6 +124,7 @@ export function AuctionSetup({ initial, initialLots, allTeams, allPlayers, acces
   const [newBasePrice, setNewBasePrice] = useState('')
   const [newIsOverseas, setNewIsOverseas] = useState(false)
   const [newAvatarUrl, setNewAvatarUrl] = useState('')
+  const newPhotoRef = useRef<HTMLInputElement>(null)
   const [playerImporting, setPlayerImporting] = useState(false)
   const [playerImportMessage, setPlayerImportMessage] = useState<string | null>(null)
   const playerCsvRef = useRef<HTMLInputElement>(null)
@@ -266,7 +267,7 @@ export function AuctionSetup({ initial, initialLots, allTeams, allPlayers, acces
     setNewPlayerSuccess(null)
     setNewPlayerLoading(true)
     try {
-      const player: Player = await apiPost('/players', accessToken, {
+      let player: Player = await apiPost('/players', accessToken, {
         name: newName,
         role: newRole,
         basePrice: Number(newBasePrice),
@@ -274,6 +275,21 @@ export function AuctionSetup({ initial, initialLots, allTeams, allPlayers, acces
         isOverseas: newIsOverseas,
         avatarUrl: newAvatarUrl.trim() || undefined,
       })
+      // The photo needs the new player's id, so it's a second request. If it
+      // fails the player still exists — say so, rather than "failed to add".
+      const photo = newPhotoRef.current?.files?.[0]
+      if (photo) {
+        const formData = new FormData()
+        formData.append('photo', photo)
+        try {
+          player = await apiUpload(`/players/${player.id}/photo`, accessToken, formData)
+        } catch (err) {
+          setNewPlayerError(
+            `"${player.name}" was added, but the photo upload failed: ${err instanceof Error ? err.message : 'unknown error'}. Edit the player to try again.`,
+          )
+        }
+      }
+      if (newPhotoRef.current) newPhotoRef.current.value = ''
       setPlayers((ps) => [...ps, player])
       setSelectedPlayerIds((s) => new Set(s).add(player.id)) // pre-checked, ready to add below
       setNewPlayerSuccess(`Added "${player.name}" — check it below and click "Add to auction" when ready.`)
@@ -760,6 +776,16 @@ export function AuctionSetup({ initial, initialLots, allTeams, allPlayers, acces
                       value={newAvatarUrl}
                       onChange={(e) => setNewAvatarUrl(e.target.value)}
                       placeholder="https://…"
+                    />
+                  </div>
+                  <div className="col-span-2 space-y-1">
+                    <Label htmlFor="new-player-photo" className="text-xs">Photo (optional, PNG/JPEG/WebP, max 3MB)</Label>
+                    <input
+                      ref={newPhotoRef}
+                      id="new-player-photo"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="w-full text-xs file:mr-2 file:rounded-md file:border-0 file:bg-primary/10 file:px-2 file:py-1 file:text-xs file:font-medium file:text-primary"
                     />
                   </div>
                 </div>
