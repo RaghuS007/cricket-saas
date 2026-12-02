@@ -29,3 +29,7 @@ Thumbs.db
 
 # Uploaded user content
 apps/api/uploads/
+
+# Python (apps/streamlit)
+__pycache__/
+.venv/
