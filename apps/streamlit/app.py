@@ -62,41 +62,96 @@ def auctions_tab():
     if not auctions:
         st.info("No auctions yet.")
         return
-    names = {f"{a['name']} ({a['status']})": a["id"] for a in auctions}
-    auction_id = names[st.selectbox("Auction", names)]
-    auction = api_get(f"/auctions/{auction_id}")
+    by_label = {f"{a['name']} ({a['status']})": a for a in auctions}
+    selected = by_label[st.selectbox("Auction", by_label)]
+    refresh = st.toggle("Auto-refresh every 5s", value=selected["status"] == "LIVE")
+    st.fragment(run_every=5 if refresh else None)(auction_view)(selected["id"])
 
-    c1, c2, c3 = st.columns(3)
+
+def auction_view(auction_id: str):
+    # One call: findOne returns teams, all lots, the current lot and lot counts.
+    auction = api_get(f"/auctions/{auction_id}")
+    purse = float(auction["purseSizePerTeam"])
+    counts = {c["status"]: c["_count"] for c in auction["lotCounts"]}
+
+    c1, c2, c3, c4 = st.columns(4)
     c1.metric("Status", auction["status"])
-    c2.metric("Purse per team", f"{float(auction['purseSizePerTeam']):,.0f}")
+    c2.metric("Purse per team", f"{purse:,.0f}")
     c3.metric("Max squad", auction["maxSquadSize"])
+    c4.metric("Lots sold", f"{counts.get('SOLD', 0)} / {sum(counts.values())}")
+
+    lot = auction.get("currentLot")
+    if lot:
+        p = lot["player"]
+        bid = lot["bids"][0] if lot["bids"] else None
+        top = (
+            f"highest bid **{float(bid['amount']):,.0f}** by {bid['auctionTeam']['team']['name']}"
+            if bid
+            else "no bids yet"
+        )
+        st.info(
+            f"On the block: **{p['name']}** ({p['role']}) - "
+            f"base {float(p['basePrice']):,.0f}, {top}"
+        )
+
+    lot_cols = ["#", "Player", "Role", "Overseas", "Base price", "Status", "Sold to", "Sold price"]
+    lots = money(
+        pd.DataFrame(
+            [
+                [
+                    l["lotNumber"],
+                    l["player"]["name"],
+                    l["player"]["role"],
+                    l["player"]["isOverseas"],
+                    l["player"]["basePrice"],
+                    l["status"],
+                    (l.get("soldToTeam") or {}).get("team", {}).get("name"),
+                    l["soldPrice"],
+                ]
+                for l in auction["auctionLots"]
+            ],
+            columns=lot_cols,
+        ),
+        "Base price",
+        "Sold price",
+    )
 
     st.subheader("Teams")
-    teams = pd.DataFrame(
-        {
-            "Team": t["team"]["name"],
-            "Remaining purse": t["remainingPurse"],
-            "Players": t["playersAcquired"],
-            "Overseas": t["overseasAcquired"],
-        }
-        for t in auction["auctionTeams"]
+    teams = money(
+        pd.DataFrame(
+            {
+                "Team": t["team"]["name"],
+                "Remaining purse": t["remainingPurse"],
+                "Players": t["playersAcquired"],
+                "Overseas": t["overseasAcquired"],
+            }
+            for t in auction["auctionTeams"]
+        ),
+        "Remaining purse",
     )
-    st.dataframe(money(teams, "Remaining purse"), hide_index=True, width="stretch")
+    if not teams.empty:
+        teams.insert(1, "Spent", purse - teams["Remaining purse"])
+        left, right = st.columns([3, 2])
+        left.dataframe(teams, hide_index=True, width="stretch")
+        right.bar_chart(teams.set_index("Team")[["Spent", "Remaining purse"]], stack=True)
+
+        st.subheader("Squads")
+        sold = lots[lots["Status"] == "SOLD"]
+        for team in teams["Team"]:
+            squad = sold[sold["Sold to"] == team]
+            with st.expander(f"{team} - {len(squad)} players, {squad['Sold price'].sum():,.0f} spent"):
+                st.dataframe(
+                    squad[["Player", "Role", "Overseas", "Sold price"]], hide_index=True, width="stretch"
+                )
 
     st.subheader("Lots")
-    lots = pd.DataFrame(
-        {
-            "#": l["lotNumber"],
-            "Player": l["player"]["name"],
-            "Role": l["player"]["role"],
-            "Base price": l["player"]["basePrice"],
-            "Status": l["status"],
-            "Sold to": (l.get("soldToTeam") or {}).get("team", {}).get("name"),
-            "Sold price": l["soldPrice"],
-        }
-        for l in api_get(f"/auctions/{auction_id}/lots")
+    st.dataframe(lots, hide_index=True, width="stretch")
+    st.download_button(
+        "Download lots CSV",
+        lots.to_csv(index=False),
+        file_name=f"{auction['name']}-lots.csv",
+        mime="text/csv",
     )
-    st.dataframe(money(lots, "Base price", "Sold price"), hide_index=True, width="stretch")
 
 
 def main():
